@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SHOOTER MEJORADO</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #222; font-family: sans-serif; touch-action: none; }
+        canvas { display: block; touch-action: none; }
+        #ui { position: absolute; top: 10px; left: 10px; color: #0f0; font-size: 20px; font-weight: bold; pointer-events: none; }
+        .screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; 
+                  justify-content: center; align-items: center; background: rgba(0,0,0,0.85); color: white; text-align: center; }
+        button { padding: 20px 50px; font-size: 25px; background: #0f0; border: none; border-radius: 10px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">VIDA: <span id="hp">100</span> | PUNTOS: <span id="score">0</span></div>
+
+    <div id="startScreen" class="screen">
+        <h1 style="color:#0f0; font-size: 40px;">ZOMBIE SHOOTER</h1>
+        <p>Toca el lado IZQUIERDO para moverte<br>Dispara automático</p>
+        <button onclick="startGame()">EMPEZAR</button>
+    </div>
+
+    <div id="overScreen" class="screen" style="display:none;">
+        <h1 style="color:red;">FIN DE LA PARTIDA</h1>
+        <button onclick="startGame()">REINTENTAR</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const hpDisplay = document.getElementById("hp");
+    const scoreDisplay = document.getElementById("score");
+
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    let player, enemies, bullets, score, gameActive;
+    let joystick = { active: false, x: 0, y: 0, moveX: 0, moveY: 0 };
+
+    function resetVars() {
+        player = { x: canvas.width/2, y: canvas.height/2, hp: 100, size: 30, angle: 0 };
+        enemies = []; bullets = []; score = 0; gameActive = true;
+        hpDisplay.innerText = "100"; scoreDisplay.innerText = "0";
+    }
+
+    // --- CONTROLES MEJORADOS ---
+    canvas.addEventListener("touchstart", (e) => {
+        const t = e.touches[0];
+        if (t.clientX < canvas.width / 2) { // Solo lado izquierdo activa joystick
+            joystick.active = true;
+            joystick.x = t.clientX;
+            joystick.y = t.clientY;
+        }
+    }, {passive: false});
+
+    canvas.addEventListener("touchmove", (e) => {
+        if (!joystick.active) return;
+        const t = e.touches[0];
+        const dx = t.clientX - joystick.x;
+        const dy = t.clientY - joystick.y;
+        const dist = Math.sqrt(dx*dx + dy*dy);
+        
+        // Normalizar movimiento
+        joystick.moveX = dx / (dist || 1);
+        joystick.moveY = dy / (dist || 1);
+        
+        // Limitar velocidad
+        if (dist < 10) { joystick.moveX = 0; joystick.moveY = 0; }
+        e.preventDefault();
+    }, {passive: false});
+
+    canvas.addEventListener("touchend", () => {
+        joystick.active = false;
+        joystick.moveX = 0;
+        joystick.moveY = 0;
+    });
+
+    function spawnEnemy() {
+        if (!gameActive) return;
+        const angle = Math.random() * Math.PI * 2;
+        const dist = Math.max(canvas.width, canvas.height);
+        enemies.push({
+            x: player.x + Math.cos(angle) * dist,
+            y: player.y + Math.sin(angle) * dist,
+            hp: 2,
+            speed: 1.2 + (score/500)
+        });
+        setTimeout(spawnEnemy, Math.max(1200 - score, 500));
+    }
+
+    function shoot() {
+        if (!gameActive) return;
+        if (enemies.length > 0) {
+            let target = enemies[0];
+            let angle = Math.atan2(target.y - player.y, target.x - player.x);
+            player.angle = angle;
+            bullets.push({ x: player.x, y: player.y, vx: Math.cos(angle)*12, vy: Math.sin(angle)*12 });
+        }
+        setTimeout(shoot, 400);
+    }
+
+    function update() {
+        if (!gameActive) return;
+
+        // Mover jugador
+        player.x += joystick.moveX * 5;
+        player.y += joystick.moveY * 5;
+
+        // Mantener dentro de pantalla
+        player.x = Math.max(20, Math.min(canvas.width-20, player.x));
+        player.y = Math.max(20, Math.min(canvas.height-20, player.y));
+
+        // Balas
+        bullets.forEach((b, i) => {
+            b.x += b.vx; b.y += b.vy;
+            if(b.x<0 || b.x>canvas.width || b.y<0 || b.y>canvas.height) bullets.splice(i, 1);
+        });
+
+        // Enemigos
+        enemies.forEach((en, ei) => {
+            let ang = Math.atan2(player.y - en.y, player.x - en.x);
+            en.x += Math.cos(ang) * en.speed;
+            en.y += Math.sin(ang) * en.speed;
+
+            // Chocar con balas
+            bullets.forEach((b, bi) => {
+                if (Math.hypot(b.x-en.x, b.y-en.y) < 25) {
+                    en.hp--; bullets.splice(bi, 1);
+                    if(en.hp <= 0) { enemies.splice(ei, 1); score += 10; scoreDisplay.innerText = score; }
+                }
+            });
+
+            // Chocar con jugador
+            if (Math.hypot(en.x-player.x, en.y-player.y) < 30) {
+                player.hp -= 0.5;
+                hpDisplay.innerText = Math.ceil(player.hp);
+                if(player.hp <= 0) { gameActive = false; document.getElementById("overScreen").style.display="flex"; }
+            }
+        });
+
+        draw();
+        requestAnimationFrame(update);
+    }
+
+    function draw() {
+        // Fondo con textura
+        ctx.fillStyle = "#1a1a1a";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.strokeStyle = "#333";
+        for(let i=0; i<canvas.width; i+=50) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,canvas.height); ctx.stroke(); }
+        for(let j=0; j<canvas.height; j+=50) { ctx.beginPath(); ctx.moveTo(0,j); ctx.lineTo(canvas.width,j); ctx.stroke(); }
+
+        // Dibujar Joystick visual (donde tocas)
+        if (joystick.active) {
+            ctx.strokeStyle = "rgba(0, 255, 0, 0.5)";
+            ctx.beginPath(); ctx.arc(joystick.x, joystick.y, 40, 0, Math.PI*2); ctx.stroke();
+        }
+
+        // Jugador
+        ctx.save();
+        ctx.translate(player.x, player.y);
+        ctx.rotate(player.angle);
+        ctx.fillStyle = "#00d2ff"; // Color azul neon
+        ctx.fillRect(-15, -15, 30, 30);
+        ctx.fillStyle = "white"; // Cañón del arma
+        ctx.fillRect(10, -4, 15, 8);
+        ctx.restore();
+
+        // Enemigos
+        enemies.forEach(en => {
+            ctx.fillStyle = "#ff4444";
+            ctx.beginPath(); ctx.arc(en.x, en.y, 15, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = "black"; // Ojos del zombie
+            ctx.fillRect(en.x+4, en.y-6, 4, 4); ctx.fillRect(en.x+4, en.y+2, 4, 4);
+        });
+
+        // Balas
+        ctx.fillStyle = "yellow";
+        bullets.forEach(b => ctx.beginPath() + ctx.arc(b.x, b.y, 4, 0, Math.PI*2) + ctx.fill());
+    }
+
+    function startGame() {
+        resetVars();
+        document.getElementById("startScreen").style.display = "none";
+        document.getElementById("overScreen").style.display = "none";
+        spawnEnemy();
+        shoot();
+        update();
+    }
+</script>
+</body>
+</html>
